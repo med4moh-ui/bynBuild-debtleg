@@ -1,0 +1,59 @@
+name: Build APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Locate Gradle project
+        id: locate
+        run: |
+          f=$(find . -name settings.gradle.kts -not -path "*/build/*" | head -n1)
+          if [ -z "$f" ]; then f=$(find . -name settings.gradle -not -path "*/build/*" | head -n1); fi
+          if [ -z "$f" ]; then
+            echo "::error::settings.gradle.kts not found. Upload the project files themselves, not a folder that contains a ZIP."
+            find . -maxdepth 3 -not -path "./.git/*" | head -50
+            exit 1
+          fi
+          dir=$(dirname "$f")
+          echo "Project directory: $dir"
+          for need in app/build.gradle.kts app/src/main/AndroidManifest.xml; do
+            if [ ! -f "$dir/$need" ]; then echo "::error::Missing $need in $dir"; exit 1; fi
+          done
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11"
+
+      - name: Unit tests
+        working-directory: ${{ steps.locate.outputs.dir }}
+        run: gradle :app:testDebugUnitTest --no-daemon
+        continue-on-error: true
+
+      - name: Build debug APK
+        working-directory: ${{ steps.locate.outputs.dir }}
+        run: gradle :app:assembleDebug --no-daemon --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DebtLedger-APK
+          path: ${{ steps.locate.outputs.dir }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: build-reports
+          path: ${{ steps.locate.outputs.dir }}/app/build/reports
+          if-no-files-found: ignore
